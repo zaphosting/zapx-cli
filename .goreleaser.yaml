@@ -26,6 +26,24 @@ builds:
       - -X github.com/zaphosting/zapx-cli/internal/cli.commit={{ .ShortCommit }}
       - -X github.com/zaphosting/zapx-cli/internal/cli.date={{ .Date }}
 
+# Signs the macOS binaries with the Apple Developer ID and has Apple notarize
+# them (GoReleaser does this on Linux, no Mac needed). Skipped while the secrets
+# are not set; unsigned binaries downloaded with a browser are blocked by
+# Gatekeeper ("Apple could not verify ...").
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids: [zapx]
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        timeout: 20m
+
 archives:
   - id: zapx
     formats: [tar.gz]
@@ -64,7 +82,8 @@ homebrew_casks:
     description: Command line tool for ZAP-Hosting ZapX
     hooks:
       post:
-        # The binaries are not notarized by Apple.
+        # Needed as long as the binaries are not notarized by Apple. Remove this
+        # hook after the first notarized release (it also requires Homebrew 7).
         install_steps: |
           on_macos do
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/zapx"]

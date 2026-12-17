@@ -19,6 +19,12 @@ scoop bucket add zaphosting https://github.com/zaphosting/scoop-bucket
 scoop install zapx                         # Windows
 ```
 
+On macOS, Homebrew is the easiest way. If you download the archive with a browser instead, macOS blocks the program ("Apple could not verify ..."), because the binaries are not notarized by Apple yet. Remove the download flag once:
+
+```sh
+xattr -d com.apple.quarantine ./zapx
+```
+
 From source (Go 1.26+):
 
 ```sh
