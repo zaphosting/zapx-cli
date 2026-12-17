@@ -9,6 +9,8 @@ permissions:
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    # The Apple signing secrets live in this environment, restricted to v* tags.
+    environment: release
     steps:
       - uses: actions/checkout@v4
         with:
