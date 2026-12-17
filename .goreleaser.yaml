@@ -1,0 +1,83 @@
+# GoReleaser configuration for the zapx CLI. Pushing a tag vX.Y.Z publishes a
+# GitHub release and updates zaphosting/homebrew-tap and zaphosting/scoop-bucket
+# (each with its own deploy key, see the release workflow).
+version: 2
+
+project_name: zapx
+
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+
+builds:
+  - id: zapx
+    main: ./cmd/zapx
+    binary: zapx
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/zaphosting/zapx-cli/internal/cli.version={{ .Version }}
+      - -X github.com/zaphosting/zapx-cli/internal/cli.commit={{ .ShortCommit }}
+      - -X github.com/zaphosting/zapx-cli/internal/cli.date={{ .Date }}
+
+archives:
+  - id: zapx
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE*
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  github:
+    owner: zaphosting
+    name: zapx-cli
+
+homebrew_casks:
+  - name: zapx
+    repository:
+      owner: zaphosting
+      name: homebrew-tap
+      git:
+        url: "ssh://git@github.com/zaphosting/homebrew-tap.git"
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    homepage: https://github.com/zaphosting/zapx-cli
+    description: Command line tool for ZAP-Hosting ZapX
+    hooks:
+      post:
+        # The binaries are not notarized by Apple.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/zapx"]
+          end
+
+scoops:
+  - name: zapx
+    repository:
+      owner: zaphosting
+      name: scoop-bucket
+      git:
+        url: "ssh://git@github.com/zaphosting/scoop-bucket.git"
+        private_key: "{{ .Env.SCOOP_BUCKET_DEPLOY_KEY }}"
+    homepage: https://github.com/zaphosting/zapx-cli
+    description: Command line tool for ZAP-Hosting ZapX
+    license: MIT
