@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zaphosting/zapx-go/zapx"
@@ -60,6 +62,29 @@ func (a *app) finish(cmd *cobra.Command, c *zapx.Client, op *zapx.Operation, wha
 	}
 	fmt.Fprintf(a.out, "%s: %s\n", what, done.Status)
 	return nil
+}
+
+// sshKeyWait limits how long the CLI waits for SSH keys to reach the vServer
+// (normally a few seconds). A shorter --timeout wins.
+const sshKeyWait = 5 * time.Minute
+
+// waitForSSHKeys waits until assigned keys are on the vServer. A stopped
+// vServer is no error: the key is assigned and installed once it runs.
+func (a *app) waitForSSHKeys(ctx context.Context, c *zapx.Client, id string, keys ...string) ([]zapx.SSHKeyAssignment, error) {
+	ctx, cancel := context.WithTimeout(ctx, min(a.timeout, sshKeyWait))
+	defer cancel()
+	list, err := c.SSHKeys.WaitUntilApplied(ctx, id, keys...)
+	var de *zapx.SSHKeyDeployError
+	switch {
+	case errors.As(err, &de):
+		return list, fmt.Errorf("%w: make sure the vServer is running, then run `zapx vserver ssh-key assign %s %s` again", err, id, de.Assignment.SSHKeyID)
+	case errors.Is(err, zapx.ErrSSHKeyServerStopped):
+		a.info("The vServer is stopped: the SSH key is assigned but not installed yet. Start the vServer and check with `zapx vserver ssh-key list %s`; if the status is failed, assign the key again.", id)
+		return list, nil
+	case errors.Is(err, context.DeadlineExceeded):
+		return list, fmt.Errorf("the SSH key is assigned but not installed yet; check with `zapx vserver ssh-key list %s`: %w", id, err)
+	}
+	return list, err
 }
 
 func addNoWait(cmd *cobra.Command) *cobra.Command {
@@ -432,6 +457,9 @@ func (a *app) vsOrderCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if noWait && len(sshKeys) > 0 {
+				return fmt.Errorf("--ssh-key does not work with --no-wait: the keys are assigned after the vServer is running")
+			}
 			req := zapx.VServerOrder(plan, cycle, region, template, name, hostname)
 			if coupon != "" {
 				req.Options = &zapx.OrderOptions{CouponCode: coupon}
@@ -498,14 +526,23 @@ func (a *app) vsOrderCmd() *cobra.Command {
 					return fmt.Errorf("assign SSH key %s: %w", k, err)
 				}
 			}
-			return a.render(v, func(t *tabwriter.Writer) {
+			var keyErr error
+			if len(sshKeys) > 0 {
+				a.info("Installing %d SSH key(s) ...", len(sshKeys))
+				_, keyErr = a.waitForSSHKeys(cmd.Context(), c, id, sshKeys...)
+			}
+			// The order itself succeeded: print the vServer even if a key failed.
+			if err := a.render(v, func(t *tabwriter.Writer) {
 				row(t, "ID:", v.ID)
 				row(t, "Name:", v.Name)
 				row(t, "Status:", v.Status)
 				row(t, "IPv4:", v.PrimaryIP)
 				row(t, "IPv6:", v.IPv6Address)
 				row(t, "Order:", res.OrderID)
-			})
+			}); err != nil {
+				return err
+			}
+			return keyErr
 		},
 	}
 	f := cmd.Flags()

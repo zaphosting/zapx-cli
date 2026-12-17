@@ -74,7 +74,8 @@ zapx vserver snapshot delete web-1 beforeupdate
 
 zapx ssh-key create laptop --public-key-file ~/.ssh/id_ed25519.pub
 zapx ssh-key list
-zapx vserver ssh-key assign web-1 <key-id>
+zapx vserver ssh-key assign web-1 <key-id>               # waits until the key is on the server
+zapx vserver ssh-key list web-1                          # shows whether each key is installed
 
 zapx vserver firewall show web-1
 zapx vserver firewall rule add web-1 --macro SSH --source 203.0.113.0/24

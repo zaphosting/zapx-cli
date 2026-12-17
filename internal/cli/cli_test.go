@@ -154,3 +154,56 @@ func TestNotLoggedIn(t *testing.T) {
 		t.Fatalf("unexpected %v", err)
 	}
 }
+
+func TestSSHKeyAssignWaitsUntilInstalled(t *testing.T) {
+	const vs = "cmxvs00000000000000000001"
+	newAPI := func(status string, states ...string) (*httptest.Server, *int) {
+		polls := new(int)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/api/v1/vservers/"+vs:
+				_, _ = w.Write([]byte(`{"success":true,"data":{"vserver":{"id":"` + vs + `","status":"` + status + `"}}}`))
+			case r.Method == "POST":
+				w.WriteHeader(201)
+				_, _ = w.Write([]byte(`{"success":true,"data":{"assignment":{"sshKeyId":"k1","deployState":"pending"}}}`))
+			default:
+				st := states[min(*polls, len(states)-1)]
+				*polls++
+				kind := "null"
+				if st == "failed" {
+					kind = `"guest_unreachable"`
+				}
+				_, _ = w.Write([]byte(`{"success":true,"data":{"sshKeys":[{"assignmentId":"a","sshKeyId":"k1","name":"laptop","deployState":"` + st + `","deployErrorKind":` + kind + `}]}}`))
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv, polls
+	}
+	assign := []string{"vserver", "ssh-key", "assign", vs, "k1", "--poll-interval", "1ms"}
+
+	srv, polls := newAPI("running", "pending", "pending", "applied")
+	out, err := run(t, srv.URL, assign...)
+	if err != nil || !strings.Contains(out, "installed") || *polls != 3 {
+		t.Fatalf("applied: %v %q polls=%d", err, out, *polls)
+	}
+	srv, _ = newAPI("running", "pending", "failed")
+	if _, err = run(t, srv.URL, assign...); err == nil || !strings.Contains(err.Error(), "ssh-key assign") {
+		t.Fatalf("failed: %v", err)
+	}
+	srv, _ = newAPI("stopped", "pending")
+	if out, err = run(t, srv.URL, assign...); err != nil || !strings.Contains(out, "pending") {
+		t.Fatalf("stopped: %v %q", err, out)
+	}
+	srv, polls = newAPI("running", "pending")
+	if _, err = run(t, srv.URL, append(assign, "--no-wait")...); err != nil || *polls != 0 {
+		t.Fatalf("no-wait: %v polls=%d", err, *polls)
+	}
+	srv, _ = newAPI("running", "failed")
+	if out, err = run(t, srv.URL, "vserver", "ssh-key", "list", vs); err != nil || !strings.Contains(out, "failed (guest_unreachable)") {
+		t.Fatalf("list: %v %q", err, out)
+	}
+	if _, err = run(t, srv.URL, "vserver", "order", "--plan", "p", "--region", "r", "--template", "t", "--no-wait", "--ssh-key", "k1"); err == nil || !strings.Contains(err.Error(), "--no-wait") {
+		t.Fatalf("order --no-wait --ssh-key: %v", err)
+	}
+}

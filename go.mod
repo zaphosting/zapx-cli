@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/spf13/cobra v1.10.2
-	github.com/zaphosting/zapx-go v1.0.0
+	github.com/zaphosting/zapx-go v1.0.1-0.20261217211921-bc99c5cf80aa
 	golang.org/x/term v0.49.0
 )
 

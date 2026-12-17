@@ -327,6 +327,21 @@ func (a *app) fwRuleCmd() *cobra.Command {
 	return cmd
 }
 
+// sshKeyStatus says whether an assigned key is on the vServer.
+func sshKeyStatus(k zapx.SSHKeyAssignment) string {
+	switch k.DeployState {
+	case "":
+		return "assigned" // assigned before ZapX tracked the state
+	case zapx.SSHKeyApplied:
+		return "installed"
+	case zapx.SSHKeyFailed:
+		if k.DeployErrorKind != "" {
+			return "failed (" + k.DeployErrorKind + ")"
+		}
+	}
+	return string(k.DeployState)
+}
+
 func (a *app) vsSSHKeyCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ssh-key", Short: "Assign account SSH keys to a vServer", Aliases: []string{"ssh-keys"}}
 	cmd.AddCommand(&cobra.Command{
@@ -341,9 +356,9 @@ func (a *app) vsSSHKeyCmd() *cobra.Command {
 				return err
 			}
 			return a.render(list, func(t *tabwriter.Writer) {
-				row(t, "KEY ID", "NAME", "FINGERPRINT")
+				row(t, "KEY ID", "NAME", "STATUS", "FINGERPRINT")
 				for _, k := range list {
-					row(t, firstNonEmpty(k.SSHKeyID, k.ID), k.Name, k.Fingerprint)
+					row(t, firstNonEmpty(k.SSHKeyID, k.ID), k.Name, sshKeyStatus(k), k.Fingerprint)
 				}
 			})
 		},
@@ -358,7 +373,29 @@ func (a *app) vsSSHKeyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.finish(cmd, c, op, "assign SSH key "+args[1])
+			what := "assign SSH key " + args[1]
+			if noWait, _ := cmd.Flags().GetBool("no-wait"); noWait {
+				if op == nil {
+					a.info("%s: queued (check with `zapx vserver ssh-key list %s`)", what, id)
+					return nil
+				}
+				return a.finish(cmd, c, op, what)
+			}
+			ctx, cancel := a.waitCtx(cmd.Context())
+			defer cancel()
+			if _, err := c.Jobs.Wait(ctx, op); err != nil {
+				return err
+			}
+			a.info("%s: waiting until the key is on the vServer ...", what)
+			list, err := a.waitForSSHKeys(cmd.Context(), c, id, args[1])
+			if err != nil {
+				return err
+			}
+			if js, _ := a.jsonOutput(); js {
+				return a.printJSON(list[0])
+			}
+			fmt.Fprintf(a.out, "%s: %s\n", what, sshKeyStatus(list[0]))
+			return nil
 		},
 	}), addNoWait(&cobra.Command{
 		Use: "unassign SERVER KEY-ID", Short: "Remove a key from the vServer", Args: cobra.ExactArgs(2),
